@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include "router.h"
@@ -31,6 +32,8 @@ int main() {
     keystore_add("kage-test-123", 5);    /* 5 req/min  — for testing rate limits */
     keystore_add("kage-prod-456", 100);  /* 100 req/min — normal tier            */
 
+    signal(SIGCHLD, SIG_IGN);  /* auto-reap children, no zombies */
+
     printf("kage listening on port %d\n", PORT);
 
     while (1) {
@@ -40,13 +43,23 @@ int main() {
         int client_sockfd = accept(sockfd, (struct sockaddr*)&client_addr, &client_len);
         if (client_sockfd < 0) { perror("accept"); continue; }
 
-        char buffer[BUFFER_SIZE];
-        memset(buffer, 0, sizeof(buffer));
-        int bytes = read(client_sockfd, buffer, sizeof(buffer) - 1);
-        if (bytes <= 0) { close(client_sockfd); continue; }
+        pid_t pid = fork();
+        if (pid < 0) { perror("fork"); close(client_sockfd); continue; }
 
-        handle_request(client_sockfd, buffer);
+        if (pid == 0) {
+            /* child: handle this connection */
+            close(sockfd);
 
+            char buffer[BUFFER_SIZE];
+            memset(buffer, 0, sizeof(buffer));
+            int bytes = read(client_sockfd, buffer, sizeof(buffer) - 1);
+            if (bytes > 0) handle_request(client_sockfd, buffer);
+
+            close(client_sockfd);
+            _exit(0);
+        }
+
+        /* parent: done with this client socket, go accept the next */
         close(client_sockfd);
     }
 }
