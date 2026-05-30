@@ -1,0 +1,4 @@
+-I/opt/homebrew/opt/openssl@3/include
+-Isrc
+-Wall
+-Wextra
