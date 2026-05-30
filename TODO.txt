@@ -1,0 +1,235 @@
+KAGE — WHAT NEEDS TO BE DONE
+=============================
+Generated: 2026-05-30
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ BEFORE YOU CAN TEST END-TO-END
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Get a real OpenAI API key
+   - platform.openai.com → API keys
+   - Add to: export OPENAI_API_KEY=sk-...
+   - Then run: cd proxy && ./build/kage
+
+2. Set up Stripe (test mode first, no real money)
+   - Create account at stripe.com
+   - stripe.com → Products → Add Product
+       "Pro"      → $29/month recurring → copy price_id
+       "Business" → $99/month recurring → copy price_id
+   - stripe.com → Developers → API keys → copy sk_test_...
+   - Add all three to api/.env:
+       STRIPE_SECRET_KEY=sk_test_...
+       STRIPE_PRO_PRICE_ID=price_...
+       STRIPE_BUSINESS_PRICE_ID=price_...
+   - Install Stripe CLI: brew install stripe/stripe-cli/stripe
+   - Run: stripe listen --forward-to localhost:3001/billing/webhook
+   - Copy the whsec_... into api/.env as STRIPE_WEBHOOK_SECRET
+
+3. Test the full flow locally
+   - Terminal 1: cd proxy && KAGE_KEYS_FILE=keys.conf KAGE_PID_FILE=kage.pid ./build/kage
+   - Terminal 2: cd api && npm start
+   - Terminal 3: cd dashboard && npm run dev
+   - Terminal 4: stripe listen --forward-to localhost:3001/billing/webhook
+   - Open: http://localhost:3000
+   - Sign up → create key → use that key to call http://localhost:8080/v1/chat/completions
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ KNOWN BUGS / TECHNICAL DEBT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+4. Rate limiting broken under fork() concurrency
+   - Problem: each forked child gets its own copy of the keystore in memory
+     so req_count is per-process, not shared
+   - Fix: replace keystore rate limiting with Redis
+     (all processes share one Redis counter)
+   - File: proxy/src/keystore.c + main.c
+
+5. Token usage not persisted across restarts
+   - Problem: keystore.c total_prompt_tokens / total_completion_tokens
+     are in-memory — lost when server restarts
+   - Fix: write usage to a database instead of (or in addition to) kage.log
+
+6. No read timeout on client connections
+   - Problem: a client that connects but sends data slowly holds the connection forever
+   - Fix: setsockopt SO_RCVTIMEO after accept() in main.c
+   - File: proxy/src/main.c
+
+7. Request buffer is 4096 bytes
+   - Problem: large request bodies (e.g. GPT-4V with images, long system prompts)
+     will be truncated silently
+   - Fix: read in a loop until \r\n\r\n then use Content-Length to read body
+   - File: proxy/src/main.c
+
+8. kage.log parsed with readFileSync
+   - Problem: for large log files (millions of requests) this blocks the event loop
+   - Fix: stream parse with readline or pre-aggregate into a DB table
+   - File: api/src/routes/usage.js
+
+9. SQLite not suited for production scale
+   - Problem: SQLite has write contention under concurrent requests
+   - Fix: migrate to PostgreSQL when traffic justifies it
+   - Files: api/src/db.js (replace better-sqlite3 with pg)
+
+10. JWT stored in localStorage
+    - Problem: vulnerable to XSS attacks
+    - Fix: move to httpOnly cookies (more secure, slightly more complex)
+    - Files: api/src/routes/auth.js + dashboard/app/login/page.tsx
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MISSING FEATURES (needed before charging money)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+11. Dashboard shows the proxy base URL
+    - Users need to know what URL to point their OpenAI SDK at
+    - Add a banner: "Your endpoint: https://your-domain.com"
+    - File: dashboard/app/dashboard/page.tsx
+
+12. Copy key button
+    - Currently keys are truncated (kage-14b86ba...)
+    - Add a copy-to-clipboard button so users can actually use their key
+    - File: dashboard/app/dashboard/page.tsx
+
+13. Email verification on signup
+    - Anyone can sign up with any email right now
+    - Use Resend or Postmark to send a verification link
+    - File: api/src/routes/auth.js
+
+14. Password reset flow
+    - No way to reset a forgotten password
+    - Standard email-based reset with a time-limited token
+    - New files: api/src/routes/reset.js + dashboard/app/reset/page.tsx
+
+15. Landing page
+    - There is no public homepage explaining what kage is
+    - Needs: headline, pitch, pricing table, signup CTA
+    - New file: dashboard/app/(marketing)/page.tsx
+
+16. Streaming support (SSE)
+    - OpenAI's streaming API sends Server-Sent Events
+    - Currently kage works but buffers the whole response before parsing usage
+    - The usage parsing (parse_usage) won't work on SSE streams
+    - Fix: detect stream=true in request body, skip usage parsing for streams
+    - File: proxy/src/forward.c
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ DEPLOYMENT (when ready to go live)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+17. Get a domain name
+    - Something like getkage.dev or usekage.com
+    - Namecheap or Cloudflare Registrar (~$10-15/year)
+
+18. Deploy the C proxy
+    - Recommended: a $6/month DigitalOcean droplet or Hetzner CX11
+    - Build on the server: gcc server.c ... (same Makefile)
+    - Run behind nginx with TLS termination (Let's Encrypt)
+    - Or: compile a Docker image and run on Fly.io
+
+19. Deploy the Node API
+    - Railway, Render, or Fly.io (free tier works to start)
+    - Set all env vars in the platform's dashboard
+    - Use PostgreSQL add-on instead of SQLite
+
+20. Deploy the Next.js dashboard
+    - Vercel (free tier, zero config for Next.js)
+    - Set NEXT_PUBLIC_API_URL to your deployed Node API URL
+
+21. Add HTTPS to the C proxy
+    - Currently the proxy accepts plain HTTP from clients
+    - In production, put nginx in front:
+        nginx → TLS termination → forward to kage on 8080
+    - Or add OpenSSL accept-side TLS to main.c (complex)
+
+22. Set up Stripe webhooks for production
+    - In Stripe dashboard → Webhooks → Add endpoint
+    - URL: https://your-api-domain.com/billing/webhook
+    - Replace the Stripe CLI tunnel with this permanent endpoint
+    - Copy the new whsec_... to your production env vars
+
+23. Set up uptime monitoring
+    - Use BetterUptime or UptimeRobot (free)
+    - Monitor: /health on both the proxy and the API
+    - Get alerted if either goes down
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ GROWTH (after first paying customers)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+24. Add Anthropic support
+    - Forward to api.anthropic.com instead of api.openai.com
+    - Route based on model name in request body
+    - File: proxy/src/forward.c + proxy/src/router.c
+
+25. Redis for distributed rate limiting
+    - Replace keystore.c in-memory counters with Redis INCR + EXPIRE
+    - Lets you run multiple proxy instances behind a load balancer
+    - All instances share one rate limit counter per key
+
+26. Per-key spending limits
+    - Let users set a max dollar spend per key per month
+    - Block requests when the limit is hit
+    - Requires cost-per-model pricing table in the API
+
+27. Request/response logging per key
+    - Store each request + response in a database
+    - Show in the dashboard: "Last 100 requests" with timestamps, models, costs
+    - Useful for debugging and compliance
+
+28. Team / organization support
+    - Multiple users in one organization sharing keys and billing
+    - Requires an orgs table and membership table in the DB
+
+29. Increase rate limit on upgrade
+    - Currently the C proxy hardcodes rate limits in keystore
+    - When a user upgrades, Node writes a new keys.conf and sends SIGHUP
+    - The new rate_limit is already written correctly — works automatically
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ QUICK WINS (low effort, high value)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+30. Show total cost on dashboard
+    - Calculate: (prompt_tokens * model_rate) + (completion_tokens * model_rate)
+    - GPT-4o-mini: $0.15/1M input, $0.60/1M output
+    - One extra column in the usage table
+
+31. "Created at" column on keys table
+    - Already in the DB, just not shown in the UI
+
+32. Favicon
+    - Replace the default Next.js favicon with a custom one
+    - Simple "k" lettermark works fine
+
+33. Add Anthropic's models to the forward route
+    - /v1/messages → forward to api.anthropic.com
+    - Doubles the addressable market with minimal code
+
+34. Post on Hacker News "Show HN"
+    - "Show HN: I built an AI API proxy in C — sub-millisecond overhead"
+    - The C angle is genuinely interesting and differentiating
+    - Best time: Tuesday-Thursday 8-10am EST
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ CURRENT STACK SUMMARY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  proxy/    C (gcc) — TCP server, TLS forwarding, rate limiting, logging
+  api/      Node.js (Express) — auth, key management, billing, usage
+  dashboard/ Next.js (Tailwind) — UI for customers
+
+  Runs on:
+    http://localhost:8080   C proxy
+    http://localhost:3001   Node API
+    http://localhost:3000   Dashboard
+
+  Start everything:
+    cd proxy && KAGE_KEYS_FILE=keys.conf KAGE_PID_FILE=kage.pid ./build/kage
+    cd api   && npm start
+    cd dashboard && npm run dev

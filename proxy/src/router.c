@@ -4,6 +4,7 @@
 #include "router.h"
 #include "headers.h"
 #include "keystore.h"
+#include "forward.h"
 
 #define KEY_SIZE 128
 
@@ -38,7 +39,7 @@ void handle_request(int client_sockfd, char *buffer) {
         }
 
         printf("[key:ok] %s\n", key);
-        send_response(client_sockfd, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nTODO");
+        forward_to_openai(client_sockfd, buffer, key);
 
     } else {
         send_response(client_sockfd, "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found");

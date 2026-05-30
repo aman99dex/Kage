@@ -1,5 +1,18 @@
+# compiled output
 proxy/build/
+
+# node
 api/node_modules/
-dashboard/.next/
 dashboard/node_modules/
+dashboard/.next/
+
+# secrets and local config — never commit these
+api/.env
+api/kage.db
+proxy/kage.log
+proxy/keys.conf
+proxy/kage.pid
+
+# private project notes
 CLAUDE.md
+dashboard/.env.local

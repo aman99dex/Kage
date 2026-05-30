@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include "keystore.h"
@@ -21,6 +22,8 @@ typedef struct {
     int    req_count;
     time_t window_start;
     int    occupied;
+    long   total_prompt_tokens;
+    long   total_completion_tokens;
 } KeyEntry;
 
 static KeyEntry table[TABLE_SIZE];
@@ -33,6 +36,34 @@ static unsigned int hash(const char *key) {
 
 void keystore_init(void) {
     memset(table, 0, sizeof(table));
+}
+
+/*
+ * Load keys from a file. Format: one key per line — "<key> <rate_limit>"
+ * Lines starting with '#' are comments and are skipped.
+ * Safe to call at startup and on SIGHUP reload.
+ * Does NOT clear existing keys — call keystore_init() first if reloading.
+ */
+void keystore_load_file(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+
+    char line[256];
+    int  count = 0;
+
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        char key[KEY_MAX];
+        int  rate_limit;
+        if (sscanf(line, "%127s %d", key, &rate_limit) == 2) {
+            keystore_add(key, rate_limit);
+            count++;
+        }
+    }
+
+    fclose(f);
+    printf("[keystore] loaded %d keys from %s\n", count, path);
+    fflush(stdout);
 }
 
 void keystore_add(const char *key, int requests_per_minute) {
@@ -69,4 +100,19 @@ KeyStatus keystore_check(const char *key) {
         probes++;
     }
     return KEY_INVALID;
+}
+
+void keystore_record_usage(const char *key, int prompt, int completion) {
+    unsigned int i = hash(key);
+    int probes = 0;
+    while (probes < TABLE_SIZE) {
+        if (!table[i].occupied) return;
+        if (strcmp(table[i].key, key) == 0) {
+            table[i].total_prompt_tokens     += prompt;
+            table[i].total_completion_tokens += completion;
+            return;
+        }
+        i = (i + 1) % TABLE_SIZE;
+        probes++;
+    }
 }

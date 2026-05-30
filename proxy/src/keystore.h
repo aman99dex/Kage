@@ -9,6 +9,8 @@ typedef enum {
 
 void      keystore_init(void);
 void      keystore_add(const char *key, int requests_per_minute);
+void      keystore_load_file(const char *path);
 KeyStatus keystore_check(const char *key);
+void      keystore_record_usage(const char *key, int prompt, int completion);
 
 #endif
