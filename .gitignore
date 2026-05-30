@@ -16,3 +16,6 @@ proxy/kage.pid
 # private project notes
 CLAUDE.md
 dashboard/.env.local
+
+# editor
+.vscode/

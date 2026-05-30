@@ -11,7 +11,7 @@
 
 #define OPENAI_HOST "api.openai.com"
 #define OPENAI_PORT "443"
-#define REQ_BUF     16384
+#define REQ_BUF     16384 
 #define RESP_BUF    65536
 
 /*
